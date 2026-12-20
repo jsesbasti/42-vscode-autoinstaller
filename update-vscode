@@ -46,10 +46,35 @@ echo -e "║${BOLD}         Edited by jsebasti (jsebasti)         ${RESET}${CYAN
 echo -e "╚═══════════════════════════════════════════════╝"
 echo -e "${RESET}"
 
-# --- Editor selection: --vscode / --vscodium / -e|--editor <name> ---
+# --- Options ---
+#   Editor:    --vscode / --vscodium / --rscode / -e|--editor <name>
+#   Uninstall: -u|--uninstall [editor] removes one editor;
+#              -u -a|--all removes every editor and update-vscode itself.
+#              -y|--yes skips the confirmation, --purge also deletes the
+#              editor's settings and extensions.
 EDITOR_CHOICE=""
+UNINSTALL=0
+UNINSTALL_ALL=0
+ASSUME_YES=0
+PURGE=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -u|--uninstall)
+            UNINSTALL=1
+            shift
+            ;;
+        -a|--all)
+            UNINSTALL_ALL=1
+            shift
+            ;;
+        -y|--yes)
+            ASSUME_YES=1
+            shift
+            ;;
+        --purge)
+            PURGE=1
+            shift
+            ;;
         --vscode)
             EDITOR_CHOICE="vscode"
             shift
@@ -73,9 +98,24 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [ -z "$EDITOR_CHOICE" ]; then
+if [ "$UNINSTALL_ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then
+    echo -e "${RED}--all only works with --uninstall (use: update-vscode -u -a)${RESET}"
+    exit 1
+fi
+if [ "$UNINSTALL_ALL" = 1 ] && [ -n "$EDITOR_CHOICE" ]; then
+    echo -e "${YELLOW}--all removes every editor, ignoring the editor you chose ($EDITOR_CHOICE).${RESET}"
+    EDITOR_CHOICE=""
+fi
+
+if [ "$UNINSTALL" = 1 ]; then
+    ACTION_TEXT="uninstall"
+else
+    ACTION_TEXT="install/update"
+fi
+
+if [ -z "$EDITOR_CHOICE" ] && [ "$UNINSTALL_ALL" = 0 ]; then
     if [ -t 0 ]; then
-        echo -e "${BLUE}Which editor do you want to install/update?${RESET}"
+        echo -e "${BLUE}Which editor do you want to ${ACTION_TEXT}?${RESET}"
         PS3="Choose an option: "
         select opt in "VS Code" "VSCodium" "RSCode"; do
             case "$opt" in
@@ -96,6 +136,11 @@ if [ -z "$EDITOR_CHOICE" ]; then
                     ;;
             esac
         done
+    elif [ "$UNINSTALL" = 1 ]; then
+        # Never guess which editor to delete.
+        echo -e "${RED}No editor specified and not running interactively.${RESET}"
+        echo -e "${YELLOW}Use --vscode, --vscodium, --rscode or --all with --uninstall.${RESET}"
+        exit 1
     else
         echo -e "${YELLOW}No editor specified and not running interactively, defaulting to VS Code.${RESET}"
         echo -e "${YELLOW}(use --vscode, --vscodium or --rscode to choose explicitly)${RESET}"
@@ -103,13 +148,16 @@ if [ -z "$EDITOR_CHOICE" ]; then
     fi
 fi
 
-case "$EDITOR_CHOICE" in
+# Sets every per-editor variable for the editor named in $1.
+load_editor() {
+case "$1" in
     vscode)
         EDITOR_LABEL="Visual Studio Code"
         EDITOR_SUBDIR="vscode"
         BIN_NAME="code"
         STARTUP_WM_CLASS="Code"
         EXEC_FLAGS="--no-sandbox"
+        DATA_DIRS=("$HOME/.config/Code" "$HOME/.vscode")
         DOWNLOAD_URL="https://code.visualstudio.com/sha/download?build=stable&os=linux-x64"
         VERSION_API="https://update.code.visualstudio.com/api/latest/linux-x64/stable"
         ;;
@@ -119,6 +167,7 @@ case "$EDITOR_CHOICE" in
         BIN_NAME="codium"
         STARTUP_WM_CLASS="VSCodium"
         EXEC_FLAGS="--no-sandbox"
+        DATA_DIRS=("$HOME/.config/VSCodium" "$HOME/.vscode-oss")
         VERSION_API="https://api.github.com/repos/VSCodium/vscodium/releases/latest"
         ;;
     rscode)
@@ -133,14 +182,182 @@ case "$EDITOR_CHOICE" in
         BIN_NAME="rscode"
         STARTUP_WM_CLASS="com.rokartur.rscode"
         EXEC_FLAGS=""
+        DATA_DIRS=("$HOME/.config/RSCode" "$HOME/.rscode")
         VERSION_API="https://api.github.com/repos/rokartur/rscode/releases/latest"
         ;;
     *)
-        echo -e "${RED}Unknown editor: $EDITOR_CHOICE (expected 'vscode', 'vscodium' or 'rscode')${RESET}"
+        echo -e "${RED}Unknown editor: $1 (expected 'vscode', 'vscodium' or 'rscode')${RESET}"
         exit 1
         ;;
 esac
+}
 
+# Folder that goes on PATH for an install in $1 of the editor in $2.
+editor_bin_path() {
+    if [ "$2" = "rscode" ]; then
+        # The AppImage's AppRun sets up the bundled WebKit before starting the
+        # app, so PATH points at a small wrapper around it, not at bin/rscode.
+        echo "$1/launcher"
+    else
+        echo "$1/bin"
+    fi
+}
+
+# Removes from rc file $1 the PATH lines this script added: each export line
+# listed in $2 (newline-separated), the "# Add ... to PATH" comment right
+# above it and the blank line above that. Nothing else in the file changes.
+remove_rc_lines() {
+    local rc="$1" exports="$2" cleaned
+    [ -f "$rc" ] || return 0
+    cleaned=$(awk -v exports="$exports" '
+        BEGIN { n = split(exports, e, "\n"); for (i = 1; i <= n; i++) if (e[i] != "") E[e[i]] = 1 }
+        { line[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (line[i] in E) {
+                    drop[i] = 1
+                    if (i > 1 && line[i-1] ~ /^# Add .* to PATH$/) {
+                        drop[i-1] = 1
+                        if (i > 2 && line[i-2] == "") drop[i-2] = 1
+                    }
+                }
+            }
+            for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
+        }' "$rc")
+    if [ "$cleaned" != "$(cat "$rc")" ]; then
+        cp "$rc" "$rc.update-vscode.bak"
+        printf '%s\n' "$cleaned" > "$rc"
+        echo -e "${GREEN}Cleaned PATH lines from $rc (backup: $rc.update-vscode.bak)${RESET}"
+    fi
+}
+
+# --- Uninstall ---
+if [ "$UNINSTALL" = 1 ]; then
+    if [ "$UNINSTALL_ALL" = 1 ]; then
+        EDITORS=(vscode vscodium rscode)
+    else
+        EDITORS=("$EDITOR_CHOICE")
+    fi
+
+    REMOVE_PATHS=()   # files and folders to delete
+    RC_EXPORTS=""     # exact export lines to drop from .bashrc / .zshrc
+    LABELS=()
+    shopt -s nullglob
+    for ed in "${EDITORS[@]}"; do
+        load_editor "$ed"
+        LABELS+=("$EDITOR_LABEL")
+        # The install folder depends on whether sgoinfre was writable at the
+        # time, so look in both places.
+        for base in "$HOME/sgoinfre" "$HOME/opt"; do
+            dir="$base/$EDITOR_SUBDIR"
+            # Also leftovers of interrupted updates and extractions.
+            for p in "$dir" "$dir".old.* "$base/.${EDITOR_SUBDIR}-extract."*; do
+                [ -e "$p" ] && REMOVE_PATHS+=("$p")
+            done
+            RC_EXPORTS+="export PATH=\"$(editor_bin_path "$dir" "$ed"):\$PATH\""$'\n'
+        done
+        [ -e "$HOME/Desktop/${EDITOR_SUBDIR}.desktop" ] && REMOVE_PATHS+=("$HOME/Desktop/${EDITOR_SUBDIR}.desktop")
+        if [ "$PURGE" = 1 ]; then
+            for p in "${DATA_DIRS[@]}"; do
+                [ -e "$p" ] && REMOVE_PATHS+=("$p")
+            done
+        fi
+    done
+
+    # With --all, update-vscode removes itself too. ~/bin leaves PATH only if
+    # update-vscode was the only thing in it, since other tools may live there.
+    BIN_DIR="$HOME/bin"
+    REMOVE_BIN_DIR=0
+    if [ "$UNINSTALL_ALL" = 1 ]; then
+        for p in "$BIN_DIR/update-vscode" "$BIN_DIR"/.update-vscode.*; do
+            [ -e "$p" ] && REMOVE_PATHS+=("$p")
+        done
+        OTHER_BIN_FILES=()
+        if [ -d "$BIN_DIR" ]; then
+            for p in "$BIN_DIR"/* "$BIN_DIR"/.*; do
+                case "$(basename "$p")" in
+                    .|..|update-vscode|.update-vscode.*) ;;
+                    *) OTHER_BIN_FILES+=("$p") ;;
+                esac
+            done
+            if [ ${#OTHER_BIN_FILES[@]} -eq 0 ]; then
+                REMOVE_BIN_DIR=1
+                RC_EXPORTS+="export PATH=\"$BIN_DIR:\$PATH\""$'\n'
+            fi
+        fi
+    fi
+    shopt -u nullglob
+
+    RC_FILES=()
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+        [ -f "$rc" ] || continue
+        while IFS= read -r line; do
+            if [ -n "$line" ] && grep -Fxq -- "$line" "$rc"; then
+                RC_FILES+=("$rc")
+                break
+            fi
+        done <<< "$RC_EXPORTS"
+    done
+
+    echo -e "${BOLD}Uninstalling: $(IFS=,; echo "${LABELS[*]}" | sed 's/,/, /g')${RESET}"
+    if [ ${#REMOVE_PATHS[@]} -eq 0 ] && [ ${#RC_FILES[@]} -eq 0 ] && [ "$REMOVE_BIN_DIR" = 0 ]; then
+        echo -e "${YELLOW}Nothing to remove: no installation found.${RESET}"
+        exit 0
+    fi
+
+    echo -e "${BLUE}This will delete:${RESET}"
+    for p in "${REMOVE_PATHS[@]}"; do
+        echo "    $p"
+    done
+    [ "$REMOVE_BIN_DIR" = 1 ] && echo "    $BIN_DIR (empty folder)"
+    for rc in "${RC_FILES[@]}"; do
+        echo "    PATH lines added by this script in $rc (a .bak copy is kept)"
+    done
+    if [ "$PURGE" = 0 ]; then
+        echo -e "${YELLOW}Settings and extensions are kept (add --purge to delete them too).${RESET}"
+    fi
+    if [ "$UNINSTALL_ALL" = 1 ] && [ "$REMOVE_BIN_DIR" = 0 ] && [ -d "$BIN_DIR" ]; then
+        echo -e "${YELLOW}$BIN_DIR has other files, so it stays on your PATH.${RESET}"
+    fi
+
+    if [ "$ASSUME_YES" = 0 ]; then
+        if [ -t 0 ]; then
+            read -r -p "Continue? [y/N] " answer
+            case "$answer" in
+                y|Y|yes|YES|s|S|si|SI) ;;
+                *) echo -e "${YELLOW}Cancelled, nothing was removed.${RESET}"; exit 0 ;;
+            esac
+        else
+            echo -e "${RED}Not running interactively: add -y to confirm the uninstall.${RESET}"
+            exit 1
+        fi
+    fi
+
+    FAILED=()
+    for p in "${REMOVE_PATHS[@]}"; do
+        rm -rf "$p" 2>/dev/null || true
+        # On 42's NFS $HOME, files still open on another machine can't go yet.
+        [ -e "$p" ] && FAILED+=("$p")
+    done
+    [ "$REMOVE_BIN_DIR" = 1 ] && rmdir "$BIN_DIR" 2>/dev/null || true
+    for rc in "${RC_FILES[@]}"; do
+        remove_rc_lines "$rc" "$RC_EXPORTS"
+    done
+
+    if [ ${#FAILED[@]} -gt 0 ]; then
+        echo -e "${YELLOW}\nSome files couldn't be deleted, probably because the editor is still open"
+        echo -e "(maybe on another machine). Close it and run the same command again:${RESET}"
+        for p in "${FAILED[@]}"; do
+            echo "    $p"
+        done
+        exit 1
+    fi
+    echo -e "${GREEN}\n✔ Uninstalled: $(IFS=,; echo "${LABELS[*]}" | sed 's/,/, /g')${RESET}"
+    echo -e "Open a new terminal for the PATH change to take effect."
+    exit 0
+fi
+
+load_editor "$EDITOR_CHOICE"
 echo -e "${GREEN}Selected editor: $EDITOR_LABEL${RESET}"
 
 # Generate random temp filename
@@ -156,13 +373,7 @@ else
     TARGET_DIR="$HOME/opt/$EDITOR_SUBDIR"
     echo -e "${YELLOW}sgoinfre not found or not writable, falling back to $TARGET_DIR${RESET}"
 fi
-if [ "$EDITOR_CHOICE" = "rscode" ]; then
-    # The AppImage's AppRun sets up the bundled WebKit before starting the
-    # app, so PATH points at a small wrapper around it, not at bin/rscode.
-    EDITOR_BIN_PATH="$TARGET_DIR/launcher"
-else
-    EDITOR_BIN_PATH="$TARGET_DIR/bin"
-fi
+EDITOR_BIN_PATH="$(editor_bin_path "$TARGET_DIR" "$EDITOR_CHOICE")"
 
 # Detect shell and choose rc file
 case "$SHELL" in

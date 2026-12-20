@@ -41,3 +41,19 @@ update-vscode -e rscode
 ```
 
 Run the same command again later to update.
+
+## Uninstall
+
+```bash
+update-vscode -u --rscode     # remove one editor (or pick it from the menu with: update-vscode -u)
+update-vscode -u -a           # remove every editor and update-vscode itself
+```
+
+| Option | What it does |
+| --- | --- |
+| `-u`, `--uninstall` | Removes the chosen editor: its folder in sgoinfre or `~/opt`, leftovers of interrupted updates, its desktop launcher and the PATH lines this script added to `.bashrc` / `.zshrc` (a `.bak` copy is kept). |
+| `-a`, `--all` | With `-u`, removes all three editors and `update-vscode` itself. `~/bin` leaves your PATH only if nothing else is in it. |
+| `-y`, `--yes` | Skips the confirmation (needed when not running in a terminal). |
+| `--purge` | Also deletes the editor's settings and extensions (`~/.config/Code`, `~/.vscode`, `~/.config/VSCodium`, `~/.vscode-oss`, `~/.config/RSCode`, `~/.rscode`). |
+
+The list of files is shown before anything is deleted. Your settings and extensions are kept unless you add `--purge`.
