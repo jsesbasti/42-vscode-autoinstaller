@@ -15,6 +15,7 @@ This script installs your editor in your sgoinfre (`~/sgoinfre/<editor>`) or hom
 
 - Downloads the latest stable release of the editor you choose.
 - Skips the download if you're already on the latest version.
+- Keeps itself up to date: `update-vscode` replaces itself with the latest version from this repository before running (set `UPDATE_VSCODE_SKIP_SELF_UPDATE=1` to turn this off).
 - Installs it in `~/sgoinfre/<editor>` or `~/opt/<editor>` (no sudo required).
 - Updates your shell configuration (`.bashrc` or `.zshrc`) to include the editor in PATH.
 - Creates a `<editor>.desktop` launcher on your Desktop.

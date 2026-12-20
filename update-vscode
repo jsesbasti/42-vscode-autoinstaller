@@ -11,6 +11,32 @@ CYAN="\033[1;36m"
 BOLD="\033[1m"
 RESET="\033[0m"
 
+# --- Self-update: replace this script with the latest one from GitHub ---
+# Runs before the header so a re-exec doesn't print it twice. Any failure
+# (no network, timeout, GitHub error, broken download, read-only install)
+# just keeps the current version. Set UPDATE_VSCODE_SKIP_SELF_UPDATE=1 to
+# turn it off; the re-exec sets it too, so it can't loop.
+SELF_UPDATE_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-vscode"
+SELF_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)"
+
+if [ -z "${UPDATE_VSCODE_SKIP_SELF_UPDATE:-}" ] && [ -n "$SELF_PATH" ] \
+    && [ -f "$SELF_PATH" ] && [ -w "$SELF_PATH" ] && [ -w "$(dirname "$SELF_PATH")" ]; then
+    # Temp file in the same folder, so the mv below is an atomic rename.
+    NEW_SCRIPT="$(mktemp "$(dirname "$SELF_PATH")/.update-vscode.XXXXXX" 2>/dev/null || true)"
+    if [ -n "$NEW_SCRIPT" ]; then
+        if curl -fsSL --max-time 5 "$SELF_UPDATE_URL" -o "$NEW_SCRIPT" 2>/dev/null \
+            && head -n1 "$NEW_SCRIPT" | grep -q '^#!' \
+            && bash -n "$NEW_SCRIPT" 2>/dev/null \
+            && ! cmp -s "$NEW_SCRIPT" "$SELF_PATH"; then
+            echo -e "${MAGENTA}New version of update-vscode found, updating itself...${RESET}"
+            chmod +x "$NEW_SCRIPT"
+            mv "$NEW_SCRIPT" "$SELF_PATH"
+            UPDATE_VSCODE_SKIP_SELF_UPDATE=1 exec "$SELF_PATH" "$@"
+        fi
+        rm -f "$NEW_SCRIPT"
+    fi
+fi
+
 # Header
 echo -e "${CYAN}"
 echo "╔═══════════════════════════════════════════════╗"
