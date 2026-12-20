@@ -11,10 +11,36 @@ CYAN="\033[1;36m"
 BOLD="\033[1m"
 RESET="\033[0m"
 
+# --- Self-update: replace this script with the latest one from GitHub ---
+# Runs before the header so a re-exec doesn't print it twice. Any failure
+# (no network, timeout, GitHub error, broken download, read-only install)
+# just keeps the current version. Set UPDATE_VSCODE_SKIP_SELF_UPDATE=1 to
+# turn it off; the re-exec sets it too, so it can't loop.
+SELF_UPDATE_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-vscode"
+SELF_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)"
+
+if [ -z "${UPDATE_VSCODE_SKIP_SELF_UPDATE:-}" ] && [ -n "$SELF_PATH" ] \
+    && [ -f "$SELF_PATH" ] && [ -w "$SELF_PATH" ] && [ -w "$(dirname "$SELF_PATH")" ]; then
+    # Temp file in the same folder, so the mv below is an atomic rename.
+    NEW_SCRIPT="$(mktemp "$(dirname "$SELF_PATH")/.update-vscode.XXXXXX" 2>/dev/null || true)"
+    if [ -n "$NEW_SCRIPT" ]; then
+        if curl -fsSL --max-time 5 "$SELF_UPDATE_URL" -o "$NEW_SCRIPT" 2>/dev/null \
+            && head -n1 "$NEW_SCRIPT" | grep -q '^#!' \
+            && bash -n "$NEW_SCRIPT" 2>/dev/null \
+            && ! cmp -s "$NEW_SCRIPT" "$SELF_PATH"; then
+            echo -e "${MAGENTA}New version of update-vscode found, updating itself...${RESET}"
+            chmod +x "$NEW_SCRIPT"
+            mv "$NEW_SCRIPT" "$SELF_PATH"
+            UPDATE_VSCODE_SKIP_SELF_UPDATE=1 exec "$SELF_PATH" "$@"
+        fi
+        rm -f "$NEW_SCRIPT"
+    fi
+fi
+
 # Header
 echo -e "${CYAN}"
 echo "╔═══════════════════════════════════════════════╗"
-echo -e "║${BOLD}   VS Code / VSCodium Installer Script         ${RESET}${CYAN}║"
+echo -e "║${BOLD}   VS Code / VSCodium / RSCode Installer       ${RESET}${CYAN}║"
 echo -e "║${BOLD}      Created by tomaquet18 (alefern2)         ${RESET}${CYAN}║"
 echo -e "║${BOLD}         Edited by jsebasti (jsebasti)         ${RESET}${CYAN}║"
 echo -e "╚═══════════════════════════════════════════════╝"
@@ -32,6 +58,10 @@ while [[ $# -gt 0 ]]; do
             EDITOR_CHOICE="vscodium"
             shift
             ;;
+        --rscode)
+            EDITOR_CHOICE="rscode"
+            shift
+            ;;
         -e|--editor)
             EDITOR_CHOICE="${2,,}"
             shift 2
@@ -47,7 +77,7 @@ if [ -z "$EDITOR_CHOICE" ]; then
     if [ -t 0 ]; then
         echo -e "${BLUE}Which editor do you want to install/update?${RESET}"
         PS3="Choose an option: "
-        select opt in "VS Code" "VSCodium"; do
+        select opt in "VS Code" "VSCodium" "RSCode"; do
             case "$opt" in
                 "VS Code")
                     EDITOR_CHOICE="vscode"
@@ -57,6 +87,10 @@ if [ -z "$EDITOR_CHOICE" ]; then
                     EDITOR_CHOICE="vscodium"
                     break
                     ;;
+                "RSCode")
+                    EDITOR_CHOICE="rscode"
+                    break
+                    ;;
                 *)
                     echo -e "${YELLOW}Invalid option, try again.${RESET}"
                     ;;
@@ -64,7 +98,7 @@ if [ -z "$EDITOR_CHOICE" ]; then
         done
     else
         echo -e "${YELLOW}No editor specified and not running interactively, defaulting to VS Code.${RESET}"
-        echo -e "${YELLOW}(use --vscode or --vscodium to choose explicitly)${RESET}"
+        echo -e "${YELLOW}(use --vscode, --vscodium or --rscode to choose explicitly)${RESET}"
         EDITOR_CHOICE="vscode"
     fi
 fi
@@ -75,6 +109,7 @@ case "$EDITOR_CHOICE" in
         EDITOR_SUBDIR="vscode"
         BIN_NAME="code"
         STARTUP_WM_CLASS="Code"
+        EXEC_FLAGS="--no-sandbox"
         DOWNLOAD_URL="https://code.visualstudio.com/sha/download?build=stable&os=linux-x64"
         VERSION_API="https://update.code.visualstudio.com/api/latest/linux-x64/stable"
         ;;
@@ -83,10 +118,25 @@ case "$EDITOR_CHOICE" in
         EDITOR_SUBDIR="vscodium"
         BIN_NAME="codium"
         STARTUP_WM_CLASS="VSCodium"
+        EXEC_FLAGS="--no-sandbox"
         VERSION_API="https://api.github.com/repos/VSCodium/vscodium/releases/latest"
         ;;
+    rscode)
+        # RSCode (https://github.com/rokartur/rscode) is VS Code rebuilt in
+        # Rust, not Electron, so it doesn't take --no-sandbox. Its .tar.gz is
+        # linked against the system's WebKitGTK 4.1 and a recent glibc, which
+        # 42 machines may lack (and we can't sudo apt install). The AppImage
+        # bundles those libraries and is built on an older Ubuntu, so we use
+        # it, extracted with --appimage-extract so FUSE isn't needed.
+        EDITOR_LABEL="RSCode"
+        EDITOR_SUBDIR="rscode"
+        BIN_NAME="rscode"
+        STARTUP_WM_CLASS="com.rokartur.rscode"
+        EXEC_FLAGS=""
+        VERSION_API="https://api.github.com/repos/rokartur/rscode/releases/latest"
+        ;;
     *)
-        echo -e "${RED}Unknown editor: $EDITOR_CHOICE (expected 'vscode' or 'vscodium')${RESET}"
+        echo -e "${RED}Unknown editor: $EDITOR_CHOICE (expected 'vscode', 'vscodium' or 'rscode')${RESET}"
         exit 1
         ;;
 esac
@@ -106,7 +156,13 @@ else
     TARGET_DIR="$HOME/opt/$EDITOR_SUBDIR"
     echo -e "${YELLOW}sgoinfre not found or not writable, falling back to $TARGET_DIR${RESET}"
 fi
-EDITOR_BIN_PATH="$TARGET_DIR/bin"
+if [ "$EDITOR_CHOICE" = "rscode" ]; then
+    # The AppImage's AppRun sets up the bundled WebKit before starting the
+    # app, so PATH points at a small wrapper around it, not at bin/rscode.
+    EDITOR_BIN_PATH="$TARGET_DIR/launcher"
+else
+    EDITOR_BIN_PATH="$TARGET_DIR/bin"
+fi
 
 # Detect shell and choose rc file
 case "$SHELL" in
@@ -127,6 +183,15 @@ echo -e "${BLUE}Using rc file:${RESET} $RC_FILE"
 if [ "$EDITOR_CHOICE" = "vscode" ]; then
     # VS Code's public update API returns the current stable version directly.
     LATEST_VERSION=$(curl -sSL "$VERSION_API" 2>/dev/null | grep -oP '"productVersion"\s*:\s*"\K[^"]+' || true)
+elif [ "$EDITOR_CHOICE" = "rscode" ]; then
+    # Tags look like "v1.151.0.1"; `rscode --version` prints "1.151.0.1".
+    RELEASE_JSON=$(curl -sSL "$VERSION_API" 2>/dev/null || true)
+    LATEST_VERSION=$(echo "$RELEASE_JSON" | grep -oP '"tag_name"\s*:\s*"v?\K[^"]+' | head -n1 || true)
+    # Assets include RSCode-<v>-linux-x64.AppImage and a matching
+    # .AppImage.zsync; anchor on the closing quote to skip the .zsync.
+    DOWNLOAD_URL=$(echo "$RELEASE_JSON" \
+        | grep -oP '"browser_download_url"\s*:\s*"\K[^"]*/RSCode-[^"/]*-linux-x64\.AppImage(?=")' \
+        | head -n1 || true)
 else
     # VSCodium ships via GitHub releases; the tag_name is the version, and we
     # also need to grab the matching linux-x64 .tar.gz asset's direct URL.
@@ -166,8 +231,8 @@ else
     echo -e "${YELLOW}Could not reach the update API, proceeding with install/update anyway.${RESET}"
 fi
 
-if [ "$EDITOR_CHOICE" = "vscodium" ] && [ -z "$DOWNLOAD_URL" ]; then
-    echo -e "${RED}Could not determine a VSCodium download URL from the GitHub API.${RESET}"
+if [ "$EDITOR_CHOICE" != "vscode" ] && [ -z "$DOWNLOAD_URL" ]; then
+    echo -e "${RED}Could not determine a $EDITOR_LABEL download URL from the GitHub API.${RESET}"
     echo -e "${YELLOW}This can happen if GitHub's API rate-limits unauthenticated requests. Try again later.${RESET}"
     exit 1
 fi
@@ -212,13 +277,34 @@ if [ -d "$TARGET_DIR" ]; then
     ( rm -rf "$OLD_DIR" >/dev/null 2>&1 & )
 fi
 
-mkdir -p "$TARGET_DIR"
-
 echo -e "${MAGENTA}Downloading $EDITOR_LABEL to $TMPFILE ...${RESET}"
-curl -sSL "$DOWNLOAD_URL" -o "$TMPFILE"
+curl -fsSL "$DOWNLOAD_URL" -o "$TMPFILE"
 
 echo -e "${MAGENTA}Extracting $EDITOR_LABEL...${RESET}"
-tar -xzf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
+if [ "$EDITOR_CHOICE" = "rscode" ]; then
+    # Extract next to the target (same filesystem, so the final mv is a
+    # rename, and sgoinfre has more room than /tmp).
+    mkdir -p "$(dirname "$TARGET_DIR")"
+    EXTRACT_DIR=$(mktemp -d "$(dirname "$TARGET_DIR")/.${EDITOR_SUBDIR}-extract.XXXXXX")
+    # Run it from there too: /tmp is often mounted noexec.
+    APPIMAGE_FILE="$EXTRACT_DIR/${EDITOR_SUBDIR}.AppImage"
+    mv "$TMPFILE" "$APPIMAGE_FILE"
+    chmod +x "$APPIMAGE_FILE"
+    ( cd "$EXTRACT_DIR" && "$APPIMAGE_FILE" --appimage-extract >/dev/null )
+    mv "$EXTRACT_DIR/squashfs-root" "$TARGET_DIR"
+    rm -rf "$EXTRACT_DIR"
+
+    # Wrapper on PATH: AppRun finds the app through $APPDIR.
+    mkdir -p "$EDITOR_BIN_PATH"
+    cat > "$EDITOR_BIN_PATH/$BIN_NAME" <<EOF
+#!/bin/sh
+APPDIR="$TARGET_DIR" exec "$TARGET_DIR/AppRun" "\$@"
+EOF
+    chmod +x "$EDITOR_BIN_PATH/$BIN_NAME"
+else
+    mkdir -p "$TARGET_DIR"
+    tar -xzf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
+fi
 
 echo -e "${MAGENTA}Cleaning up...${RESET}"
 rm -f "$TMPFILE"
@@ -238,9 +324,14 @@ fi
 # Locate the icon. VS Code and VSCodium ship it under the same relative
 # path, but the filename itself can differ, so check both possibilities.
 ICON_PATH=""
-for candidate in "code.png" "codium.png" "vscodium.png"; do
-    if [ -f "$TARGET_DIR/resources/app/resources/linux/$candidate" ]; then
-        ICON_PATH="$TARGET_DIR/resources/app/resources/linux/$candidate"
+# RSCode keeps its icon at the top of the install folder instead.
+for candidate in \
+    "resources/app/resources/linux/code.png" \
+    "resources/app/resources/linux/codium.png" \
+    "resources/app/resources/linux/vscodium.png" \
+    "rscode.png"; do
+    if [ -f "$TARGET_DIR/$candidate" ]; then
+        ICON_PATH="$TARGET_DIR/$candidate"
         break
     fi
 done
@@ -255,7 +346,7 @@ DESKTOP_FILE="$HOME/Desktop/${EDITOR_SUBDIR}.desktop"
 DESKTOP_FILE_CONTENT="[Desktop Entry]
 Name=${EDITOR_LABEL}
 Comment=Code Editing. Redefined.
-Exec=${EDITOR_BIN_PATH}/${BIN_NAME} --no-sandbox %F
+Exec=${EDITOR_BIN_PATH}/${BIN_NAME}${EXEC_FLAGS:+ $EXEC_FLAGS} %F
 Icon=${ICON_PATH}
 Type=Application
 Terminal=false
