@@ -192,14 +192,16 @@ case "$1" in
 esac
 }
 
-# Folder that goes on PATH for an install in $1 of the editor in $2.
+# Folder that goes on PATH for an install in $1 (every editor uses bin/).
 editor_bin_path() {
+    echo "$1/bin"
+}
+
+# PATH lines older versions of this script wrote for an install in $1 of the
+# editor in $2: RSCode used to go through a launcher/ wrapper around AppRun.
+legacy_rc_exports() {
     if [ "$2" = "rscode" ]; then
-        # The AppImage's AppRun sets up the bundled WebKit before starting the
-        # app, so PATH points at a small wrapper around it, not at bin/rscode.
-        echo "$1/launcher"
-    else
-        echo "$1/bin"
+        echo "export PATH=\"$1/launcher:\$PATH\""
     fi
 }
 
@@ -255,6 +257,7 @@ if [ "$UNINSTALL" = 1 ]; then
                 [ -e "$p" ] && REMOVE_PATHS+=("$p")
             done
             RC_EXPORTS+="export PATH=\"$(editor_bin_path "$dir" "$ed"):\$PATH\""$'\n'
+            RC_EXPORTS+="$(legacy_rc_exports "$dir" "$ed")"$'\n'
         done
         [ -e "$HOME/Desktop/${EDITOR_SUBDIR}.desktop" ] && REMOVE_PATHS+=("$HOME/Desktop/${EDITOR_SUBDIR}.desktop")
         if [ "$PURGE" = 1 ]; then
@@ -427,7 +430,18 @@ if [ -x "$EDITOR_BIN_PATH/$BIN_NAME" ]; then
     CURRENT_VERSION=$("$EDITOR_BIN_PATH/$BIN_NAME" --version 2>/dev/null | head -n1 || true)
 fi
 
-if [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+# RSCode installs made by older versions of this script use a launcher/
+# wrapper and leave bin/rscode without the WebKit setup: reinstall those even
+# when the version matches, so they move to bin/rscode.
+NEEDS_MIGRATION=0
+if [ "$EDITOR_CHOICE" = "rscode" ] && [ -d "$TARGET_DIR" ] \
+    && ! grep -q "Added by update-vscode" "$TARGET_DIR/bin/$BIN_NAME" 2>/dev/null; then
+    NEEDS_MIGRATION=1
+fi
+
+if [ "$NEEDS_MIGRATION" = 1 ]; then
+    echo -e "${YELLOW}$EDITOR_LABEL was installed by an older version of this script; reinstalling to update its setup.${RESET}"
+elif [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
     echo -e "${GREEN}Already up to date (version $CURRENT_VERSION). Nothing to do.${RESET}"
     exit 0
 fi
@@ -505,13 +519,46 @@ if [ "$EDITOR_CHOICE" = "rscode" ]; then
     mv "$EXTRACT_DIR/squashfs-root" "$TARGET_DIR"
     rm -rf "$EXTRACT_DIR"
 
-    # Wrapper on PATH: AppRun finds the app through $APPDIR.
-    mkdir -p "$EDITOR_BIN_PATH"
-    cat > "$EDITOR_BIN_PATH/$BIN_NAME" <<EOF
-#!/bin/sh
-APPDIR="$TARGET_DIR" exec "$TARGET_DIR/AppRun" "\$@"
+    # PATH and the desktop launcher use the AppImage's own bin/rscode, the CLI
+    # script that opens files and folders and returns to the terminal. The
+    # bundled WebKit only finds its helper processes through the descriptor
+    # and variables that AppRun sets up (RSCode's bundle-appimage points it at
+    # /proc/self/fd/9), so the same setup goes at the top of bin/rscode. The
+    # CLI starts the window with its own environment and descriptors, so the
+    # window gets them too.
+    RSCODE_CLI="$TARGET_DIR/bin/$BIN_NAME"
+    if [ ! -f "$RSCODE_CLI" ]; then
+        echo -e "${RED}The RSCode AppImage has no bin/$BIN_NAME; can't set up the command.${RESET}"
+        exit 1
+    fi
+    RSCODE_SETUP=$(cat <<'EOF'
+# --- Added by update-vscode: set up the bundled WebKit as the AppImage's AppRun does ---
+__rscode_root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+if [ -d "$__rscode_root/webkit" ]; then
+    # Mesa's software Vulkan can show black frames under X11 without a GPU.
+    __rscode_render_node=0
+    for __rscode_node in /dev/dri/renderD* /dev/nvidiactl; do
+        [ -c "$__rscode_node" ] && __rscode_render_node=1
+    done
+    if [ -n "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ] && [ "$__rscode_render_node" = 0 ] &&
+       [ -z "${VK_ICD_FILENAMES+x}${VK_DRIVER_FILES+x}${VK_ADD_DRIVER_FILES+x}" ]; then
+        for __rscode_driver in /usr/share/vulkan/icd.d/lvp_icd*.json; do
+            [ -f "$__rscode_driver" ] && export VK_ICD_FILENAMES=/dev/null
+        done
+    fi
+    exec 9<"$__rscode_root/webkit"
+    export WEBKIT_INJECTED_BUNDLE_PATH="$__rscode_root/webkit/injected-bundle"
+    export GIO_EXTRA_MODULES="$__rscode_root/gio${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+    export GSETTINGS_SCHEMA_DIR="$__rscode_root/schemas"
+fi
+unset __rscode_root __rscode_render_node __rscode_node __rscode_driver
+# --- End of update-vscode block ---
 EOF
-    chmod +x "$EDITOR_BIN_PATH/$BIN_NAME"
+)
+    # Insert it right after the shebang line.
+    { head -n1 "$RSCODE_CLI"; printf '%s\n' "$RSCODE_SETUP"; tail -n +2 "$RSCODE_CLI"; } > "$RSCODE_CLI.new"
+    chmod +x "$RSCODE_CLI.new"
+    mv "$RSCODE_CLI.new" "$RSCODE_CLI"
 else
     mkdir -p "$TARGET_DIR"
     tar -xzf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
@@ -519,6 +566,15 @@ fi
 
 echo -e "${MAGENTA}Cleaning up...${RESET}"
 rm -f "$TMPFILE"
+
+# Drop PATH lines that older versions of this script wrote for this editor
+# (RSCode's launcher/ wrapper), in both rc files.
+LEGACY_EXPORTS="$(legacy_rc_exports "$TARGET_DIR" "$EDITOR_CHOICE")"
+if [ -n "$LEGACY_EXPORTS" ]; then
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+        remove_rc_lines "$rc" "$LEGACY_EXPORTS"
+    done
+fi
 
 # Add PATH entry only if not already in rc file
 if ! grep -q "$EDITOR_BIN_PATH" "$RC_FILE" 2>/dev/null; then
