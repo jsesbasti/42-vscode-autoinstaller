@@ -156,6 +156,7 @@ case "$1" in
         EDITOR_SUBDIR="vscode"
         BIN_NAME="code"
         STARTUP_WM_CLASS="Code"
+        DESKTOP_ID="code"
         EXEC_FLAGS="--no-sandbox"
         DATA_DIRS=("$HOME/.config/Code" "$HOME/.vscode")
         DOWNLOAD_URL="https://code.visualstudio.com/sha/download?build=stable&os=linux-x64"
@@ -166,6 +167,7 @@ case "$1" in
         EDITOR_SUBDIR="vscodium"
         BIN_NAME="codium"
         STARTUP_WM_CLASS="VSCodium"
+        DESKTOP_ID="codium"
         EXEC_FLAGS="--no-sandbox"
         DATA_DIRS=("$HOME/.config/VSCodium" "$HOME/.vscode-oss")
         VERSION_API="https://api.github.com/repos/VSCodium/vscodium/releases/latest"
@@ -181,6 +183,7 @@ case "$1" in
         EDITOR_SUBDIR="rscode"
         BIN_NAME="rscode"
         STARTUP_WM_CLASS="com.rokartur.rscode"
+        DESKTOP_ID="com.rokartur.rscode"
         EXEC_FLAGS=""
         DATA_DIRS=("$HOME/.config/RSCode" "$HOME/.rscode")
         VERSION_API="https://api.github.com/repos/rokartur/rscode/releases/latest"
@@ -233,6 +236,68 @@ remove_rc_lines() {
     fi
 }
 
+# --- Desktop entries ---
+# Desktops look up a window's name and icon in this folder, not in ~/Desktop.
+APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+# Prints the .desktop content for the loaded editor, installed in $TARGET_DIR.
+desktop_entry() {
+    local icon="" candidate
+    # VS Code and VSCodium ship the icon in the same folder under different
+    # names; RSCode keeps it at the top of the install folder.
+    for candidate in \
+        "resources/app/resources/linux/code.png" \
+        "resources/app/resources/linux/codium.png" \
+        "resources/app/resources/linux/vscodium.png" \
+        "rscode.png"; do
+        if [ -f "$TARGET_DIR/$candidate" ]; then
+            icon="$TARGET_DIR/$candidate"
+            break
+        fi
+    done
+    if [ -z "$icon" ]; then
+        echo -e "${YELLOW}Warning: could not find the $EDITOR_LABEL icon, so the launcher may not show one.${RESET}" >&2
+        icon="$TARGET_DIR/resources/app/resources/linux/code.png"
+    fi
+    cat <<EOF
+[Desktop Entry]
+Name=${EDITOR_LABEL}
+Comment=Code Editing. Redefined.
+Exec=${EDITOR_BIN_PATH}/${BIN_NAME}${EXEC_FLAGS:+ $EXEC_FLAGS} %F
+Icon=${icon}
+Type=Application
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=${STARTUP_WM_CLASS}
+EOF
+}
+
+# True if the .desktop file $1 starts the loaded editor from a folder this
+# script installs to, so entries the user made are never touched.
+is_our_entry() {
+    grep -Fq -e "Exec=$HOME/sgoinfre/$EDITOR_SUBDIR/" -e "Exec=$HOME/opt/$EDITOR_SUBDIR/" "$1" 2>/dev/null
+}
+
+# Adds the loaded editor to the applications menu. The file is named after the
+# app id its windows use, which is how Wayland desktops match them. A failure
+# here is only a warning: the editor itself is already installed.
+install_menu_entry() {
+    local file="$APPS_DIR/$DESKTOP_ID.desktop" content
+    if [ -e "$file" ] && ! is_our_entry "$file"; then
+        echo -e "${YELLOW}$file already exists and isn't ours, leaving it as it is.${RESET}"
+        return 0
+    fi
+    content="$(desktop_entry)"
+    if [ -f "$file" ] && [ "$content" = "$(cat "$file")" ]; then
+        return 0
+    fi
+    if mkdir -p "$APPS_DIR" 2>/dev/null && { printf '%s\n' "$content" > "$file"; } 2>/dev/null; then
+        echo -e "${GREEN}Applications menu entry created: $file${RESET}"
+    else
+        echo -e "${YELLOW}Warning: could not write $file${RESET}"
+    fi
+}
+
 # --- Uninstall ---
 if [ "$UNINSTALL" = 1 ]; then
     if [ "$UNINSTALL_ALL" = 1 ]; then
@@ -260,6 +325,7 @@ if [ "$UNINSTALL" = 1 ]; then
             RC_EXPORTS+="$(legacy_rc_exports "$dir" "$ed")"$'\n'
         done
         [ -e "$HOME/Desktop/${EDITOR_SUBDIR}.desktop" ] && REMOVE_PATHS+=("$HOME/Desktop/${EDITOR_SUBDIR}.desktop")
+        is_our_entry "$APPS_DIR/$DESKTOP_ID.desktop" && REMOVE_PATHS+=("$APPS_DIR/$DESKTOP_ID.desktop")
         if [ "$PURGE" = 1 ]; then
             for p in "${DATA_DIRS[@]}"; do
                 [ -e "$p" ] && REMOVE_PATHS+=("$p")
@@ -443,6 +509,8 @@ if [ "$NEEDS_MIGRATION" = 1 ]; then
     echo -e "${YELLOW}$EDITOR_LABEL was installed by an older version of this script; reinstalling to update its setup.${RESET}"
 elif [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
     echo -e "${GREEN}Already up to date (version $CURRENT_VERSION). Nothing to do.${RESET}"
+    # Installs made before this script wrote the menu entry don't have one.
+    install_menu_entry
     exit 0
 fi
 
@@ -588,37 +656,9 @@ else
     echo -e "${YELLOW}$EDITOR_LABEL path already present in $RC_FILE, skipping.${RESET}"
 fi
 
-# Locate the icon. VS Code and VSCodium ship it under the same relative
-# path, but the filename itself can differ, so check both possibilities.
-ICON_PATH=""
-# RSCode keeps its icon at the top of the install folder instead.
-for candidate in \
-    "resources/app/resources/linux/code.png" \
-    "resources/app/resources/linux/codium.png" \
-    "resources/app/resources/linux/vscodium.png" \
-    "rscode.png"; do
-    if [ -f "$TARGET_DIR/$candidate" ]; then
-        ICON_PATH="$TARGET_DIR/$candidate"
-        break
-    fi
-done
-if [ -z "$ICON_PATH" ]; then
-    echo -e "${YELLOW}Warning: could not find an icon under resources/app/resources/linux/.${RESET}"
-    echo -e "${YELLOW}The desktop launcher will still be created, but the icon may not show.${RESET}"
-    ICON_PATH="$TARGET_DIR/resources/app/resources/linux/code.png"
-fi
-
 # Create desktop entry
 DESKTOP_FILE="$HOME/Desktop/${EDITOR_SUBDIR}.desktop"
-DESKTOP_FILE_CONTENT="[Desktop Entry]
-Name=${EDITOR_LABEL}
-Comment=Code Editing. Redefined.
-Exec=${EDITOR_BIN_PATH}/${BIN_NAME}${EXEC_FLAGS:+ $EXEC_FLAGS} %F
-Icon=${ICON_PATH}
-Type=Application
-Terminal=false
-Categories=Development;IDE;
-StartupWMClass=${STARTUP_WM_CLASS}"
+DESKTOP_FILE_CONTENT="$(desktop_entry)"
 
 mkdir -p "$HOME/Desktop"
 echo -e "${BLUE}Creating desktop entry at $DESKTOP_FILE ...${RESET}"
@@ -630,6 +670,8 @@ chmod +x "$DESKTOP_FILE"
 if command -v gio >/dev/null 2>&1; then
     gio set "$DESKTOP_FILE" metadata::trusted true 2>/dev/null || true
 fi
+
+install_menu_entry
 
 echo -e "${GREEN}\n✔ $EDITOR_LABEL installed in $TARGET_DIR${RESET}"
 echo -e "${GREEN}Desktop launcher created: $DESKTOP_FILE${RESET}"
