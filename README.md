@@ -18,7 +18,7 @@ This script installs your editor in your sgoinfre (`~/sgoinfre/<editor>`) or hom
 - Keeps itself up to date: `update-vscode` replaces itself with the latest version from this repository before running (set `UPDATE_VSCODE_SKIP_SELF_UPDATE=1` to turn this off).
 - Installs it in `~/sgoinfre/<editor>` or `~/opt/<editor>` (no sudo required).
 - Updates your shell configuration (`.bashrc` or `.zshrc`) to include the editor in PATH.
-- Creates a `<editor>.desktop` launcher on your Desktop.
+- Creates a `<editor>.desktop` launcher on your Desktop and adds the editor to your applications menu (`~/.local/share/applications`), so its windows show the right name and icon.
 - Fully automated and colorized terminal output.
 
 ## Installation
@@ -51,7 +51,7 @@ update-vscode -u -a           # remove every editor and update-vscode itself
 
 | Option | What it does |
 | --- | --- |
-| `-u`, `--uninstall` | Removes the chosen editor: its folder in sgoinfre or `~/opt`, leftovers of interrupted updates, its desktop launcher and the PATH lines this script added to `.bashrc` / `.zshrc` (a `.bak` copy is kept). |
+| `-u`, `--uninstall` | Removes the chosen editor: its folder in sgoinfre or `~/opt`, leftovers of interrupted updates, its desktop launcher, its applications menu entry and the PATH lines this script added to `.bashrc` / `.zshrc` (a `.bak` copy is kept). |
 | `-a`, `--all` | With `-u`, removes all three editors and `update-vscode` itself. `~/bin` leaves your PATH only if nothing else is in it. |
 | `-y`, `--yes` | Skips the confirmation (needed when not running in a terminal). |
 | `--purge` | Also deletes the editor's settings and extensions (`~/.config/Code`, `~/.vscode`, `~/.config/VSCodium`, `~/.vscode-oss`, `~/.config/RSCode`, `~/.rscode`). |
