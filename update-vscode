@@ -430,7 +430,18 @@ if [ -x "$EDITOR_BIN_PATH/$BIN_NAME" ]; then
     CURRENT_VERSION=$("$EDITOR_BIN_PATH/$BIN_NAME" --version 2>/dev/null | head -n1 || true)
 fi
 
-if [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+# RSCode installs made by older versions of this script use a launcher/
+# wrapper and leave bin/rscode without the WebKit setup: reinstall those even
+# when the version matches, so they move to bin/rscode.
+NEEDS_MIGRATION=0
+if [ "$EDITOR_CHOICE" = "rscode" ] && [ -d "$TARGET_DIR" ] \
+    && ! grep -q "Added by update-vscode" "$TARGET_DIR/bin/$BIN_NAME" 2>/dev/null; then
+    NEEDS_MIGRATION=1
+fi
+
+if [ "$NEEDS_MIGRATION" = 1 ]; then
+    echo -e "${YELLOW}$EDITOR_LABEL was installed by an older version of this script; reinstalling to update its setup.${RESET}"
+elif [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
     echo -e "${GREEN}Already up to date (version $CURRENT_VERSION). Nothing to do.${RESET}"
     exit 0
 fi
