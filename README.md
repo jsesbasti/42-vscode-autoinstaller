@@ -75,6 +75,14 @@ update-vscode -u -a           # remove every editor and update-vscode itself
 | `-u`, `--uninstall` | Removes the chosen editor: its folder in sgoinfre or `~/opt`, leftovers of interrupted updates, its desktop launcher, its applications menu entry and the PATH lines this script added to `.bashrc` / `.zshrc` (a `.bak` copy is kept). |
 | `-a`, `--all` | With `-u`, removes all three editors and `update-vscode` itself. `~/bin` leaves your PATH only if nothing else is in it. |
 | `-y`, `--yes` | Skips the confirmation (needed when not running in a terminal). |
-| `--purge` | Also deletes the editor's settings and extensions (`~/.config/Code`, `~/.vscode`, `~/.config/VSCodium`, `~/.vscode-oss`, `~/.config/RSCode`, `~/.rscode`). |
+| `-k`, `--keep-data` | With `-u`, keeps the editor's settings, extensions and logins. |
 
-The list of files is shown before anything is deleted. Your settings and extensions are kept unless you add `--purge`.
+Uninstalling deletes everything the editor left in your home, **including settings, extensions and logins**, unless you add `-k`:
+
+| Editor | Data deleted |
+| --- | --- |
+| VS Code | `~/.config/Code`, `~/.vscode`, `~/.vscode-shared` and its keyring entry |
+| VSCodium | `~/.config/VSCodium`, `~/.vscode-oss`, `~/.vscode-oss-shared`, `~/.local/state/VSCodium` and its keyring entry |
+| RSCode | `~/.rscode`, `~/.vscode-gpui-shared`, `~/.cache/rscode`, `~/.config/RSCode` |
+
+It also unpins the editor from the GNOME dock. The full list is shown before anything is deleted. `--purge`, from older versions, is still accepted but no longer needed.
