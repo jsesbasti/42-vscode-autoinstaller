@@ -31,7 +31,17 @@ curl -sSL https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/re
 
 ## Usage
 
-Run `update-vscode` to pick an editor from a menu, or choose it directly:
+Run `update-vscode` with no options to get a menu:
+
+```
+What do you want to do?
+  1) Install or update an editor
+  2) Uninstall an editor
+  3) Clean leftover files
+  0) Exit
+```
+
+Install and uninstall then ask which editor; `0` goes back to this menu. Or skip the menus and choose directly:
 
 ```bash
 update-vscode --vscode
@@ -42,10 +52,21 @@ update-vscode -e rscode
 
 Run the same command again later to update.
 
+## Clean up leftovers
+
+An update that gets interrupted, or that runs while the editor is open on another machine, can leave files behind. To delete them:
+
+```bash
+update-vscode --clean            # leftovers of every editor
+update-vscode --clean --rscode   # only RSCode's
+```
+
+It removes old installs moved aside during an update (`<editor>.old-ide.<time>` in sgoinfre or `~/opt`, or `<editor>.old.<time>` from older versions of the script), half-done RSCode extractions, downloads left in `/tmp` and temp files of an interrupted self-update. It never touches the installed editors, your settings or your `.bashrc` / `.zshrc`. An old install that an editor open on this machine still runs from is kept. It shows the list and asks first (`-y` skips the question).
+
 ## Uninstall
 
 ```bash
-update-vscode -u --rscode     # remove one editor (or pick it from the menu with: update-vscode -u)
+update-vscode -u --rscode     # remove one editor (or pick it from a menu with: update-vscode -u)
 update-vscode -u -a           # remove every editor and update-vscode itself
 ```
 
