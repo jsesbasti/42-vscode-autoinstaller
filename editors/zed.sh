@@ -35,8 +35,8 @@ setup_zed() {
     mv "$bin/zed" "$bin/zed-cli"
     cat > "$bin/zed" <<'SCRIPT'
 #!/bin/sh
-# --- Added by update-vscode: turn off Zed's own updates ---
-export ZED_UPDATE_EXPLANATION="Zed was installed with update-vscode. To update it, close Zed and run: update-vscode --zed"
+# --- Added by update-ide: turn off Zed's own updates ---
+export ZED_UPDATE_EXPLANATION="Zed was installed with update-ide. To update it, close Zed and run: update-ide --zed"
 exec "$(dirname "$(readlink -f "$0")")/zed-cli" "$@"
 SCRIPT
     chmod +x "$bin/zed"
