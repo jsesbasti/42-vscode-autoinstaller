@@ -1,0 +1,16 @@
+name: Check
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: update-vscode is up to date with src/ and editors/
+        run: ./build.sh --check
+      - name: installer.sh has no syntax errors
+        run: bash -n installer.sh

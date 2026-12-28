@@ -1,6 +1,6 @@
 # 42 VSCode AutoInstaller
 
-Automated VS Code, VSCodium and RSCode installer and updater designed for **42 students**.  
+Automated VS Code, VSCodium, RSCode and Zed installer and updater designed for **42 students**.  
 This script installs your editor in your sgoinfre (`~/sgoinfre/<editor>`) or home directory (`~/opt/<editor>`) if you don't have access to the sgoinfre, adds it to your PATH, and creates a desktop launcher. It works on **Linux** with **Bash** or **Zsh**.
 
 ## Supported editors
@@ -10,6 +10,7 @@ This script installs your editor in your sgoinfre (`~/sgoinfre/<editor>`) or hom
 | [Visual Studio Code](https://code.visualstudio.com/) | `--vscode` | `code` | Official stable `.tar.gz` |
 | [VSCodium](https://vscodium.com/) | `--vscodium` | `codium` | Latest GitHub release |
 | [RSCode](https://github.com/rokartur/rscode) | `--rscode` | `rscode` | Latest GitHub release (AppImage, extracted so FUSE isn't needed) |
+| [Zed](https://zed.dev/) | `--zed` | `zed` | Latest GitHub release. Needs a graphics driver with Vulkan |
 
 ## Features
 
@@ -47,10 +48,11 @@ Install and uninstall then ask which editor; `0` goes back to this menu. Or skip
 update-vscode --vscode
 update-vscode --vscodium
 update-vscode --rscode
-update-vscode -e rscode
+update-vscode --zed
+update-vscode -e zed
 ```
 
-Run the same command again later to update.
+Run the same command again later to update. Zed's own updates are turned off, because they would install a second copy in your home: update it with `update-vscode --zed` too.
 
 ## Clean up leftovers
 
@@ -73,7 +75,7 @@ update-vscode -u -a           # remove every editor and update-vscode itself
 | Option | What it does |
 | --- | --- |
 | `-u`, `--uninstall` | Removes the chosen editor: its folder in sgoinfre or `~/opt`, leftovers of interrupted updates, its desktop launcher, its applications menu entry and the PATH lines this script added to `.bashrc` / `.zshrc` (a `.bak` copy is kept). |
-| `-a`, `--all` | With `-u`, removes all three editors and `update-vscode` itself. `~/bin` leaves your PATH only if nothing else is in it. |
+| `-a`, `--all` | With `-u`, removes every editor and `update-vscode` itself. `~/bin` leaves your PATH only if nothing else is in it. |
 | `-y`, `--yes` | Skips the confirmation (needed when not running in a terminal). |
 | `-k`, `--keep-data` | With `-u`, keeps the editor's settings, extensions and logins. |
 
@@ -84,5 +86,16 @@ Uninstalling deletes everything the editor left in your home, **including settin
 | VS Code | `~/.config/Code`, `~/.vscode`, `~/.vscode-shared` and its keyring entry |
 | VSCodium | `~/.config/VSCodium`, `~/.vscode-oss`, `~/.vscode-oss-shared`, `~/.local/state/VSCodium` and its keyring entry |
 | RSCode | `~/.rscode`, `~/.vscode-gpui-shared`, `~/.cache/rscode`, `~/.config/RSCode` |
+| Zed | `~/.config/zed`, `~/.local/share/zed`, `~/.cache/zed`, `~/.local/state/zed`, `~/.zed_server` and its keyring entries |
 
 It also unpins the editor from the GNOME dock. The full list is shown before anything is deleted. `--purge`, from older versions, is still accepted but no longer needed.
+
+## Development
+
+`update-vscode` is the only file people download, and it's generated: don't edit it by hand.
+
+- `src/update-vscode.sh`: the script itself.
+- `editors/<id>.sh`: everything specific to one editor.
+- `./build.sh`: joins them into `update-vscode`. Run it after every change and commit the result; GitHub checks that it's up to date.
+
+To add an editor, follow the steps in the *Editors* section of `src/update-vscode.sh`.
