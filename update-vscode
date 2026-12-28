@@ -298,6 +298,61 @@ install_menu_entry() {
     fi
 }
 
+# --- RSCode: detach the window from the terminal ---
+# bin/rscode comes from VS Code, whose last line runs resources/app/out/cli.js
+# with ELECTRON_RUN_AS_NODE. VS Code's cli.js starts the window with
+# spawn({ detached: true }), so it gets its own session (setsid) and closing
+# the terminal doesn't touch it. RSCode ships no cli.js: its binary opens the
+# window itself and stays in the terminal's session, so closing the terminal
+# sends it SIGHUP and the editor dies, or freezes if it was still starting.
+# This puts setsid in front of that line, as cli.js would. Commands that print
+# to the terminal or wait on it (--version, --wait, --install-extension...)
+# still run in it. Running it again on a patched file changes nothing.
+RSCODE_DETACH_MARKER="# --- Added by update-vscode: detach the window from the terminal ---"
+RSCODE_LAUNCH_LINE='ELECTRON_RUN_AS_NODE=1 "$ELECTRON" "$CLI" "$@"'
+patch_rscode_detach() {
+    local cli="$1"
+    grep -Fq "$RSCODE_DETACH_MARKER" "$cli" 2>/dev/null && return 0
+    if ! grep -Fxq "$RSCODE_LAUNCH_LINE" "$cli" 2>/dev/null; then
+        echo -e "${YELLOW}Warning: $cli doesn't have the expected launch line, so closing the terminal may still close $EDITOR_LABEL.${RESET}"
+        return 0
+    fi
+    RSCODE_DETACH_BLOCK="$RSCODE_DETACH_MARKER"$'\n'$(cat <<'EOF'
+# RSCode has no cli.js to start the window in its own session, as VS Code's
+# does, so do it here: otherwise closing the terminal kills or freezes it.
+__rscode_detach=1
+case "$1" in
+    tunnel|serve-web) __rscode_detach=0 ;;
+esac
+for __rscode_arg in "$@"; do
+    case "$__rscode_arg" in
+        -|-h|--help|-v|--version|-s|--status|-w|--wait|--verbose|--telemetry)
+            __rscode_detach=0 ;;
+        --list-extensions|--show-versions|--update-extensions)
+            __rscode_detach=0 ;;
+        --install-extension|--install-extension=*|--uninstall-extension|--uninstall-extension=*)
+            __rscode_detach=0 ;;
+        --locate-extension|--locate-extension=*)
+            __rscode_detach=0 ;;
+        --locate-shell-integration-path|--locate-shell-integration-path=*)
+            __rscode_detach=0 ;;
+    esac
+done
+if [ "$__rscode_detach" = 1 ] && command -v setsid >/dev/null 2>&1; then
+    unset __rscode_detach __rscode_arg
+    ELECTRON_RUN_AS_NODE=1 setsid -f "$ELECTRON" "$CLI" "$@" </dev/null >/dev/null 2>&1
+    exit $?
+fi
+unset __rscode_detach __rscode_arg
+# --- End of update-vscode block ---
+EOF
+)
+    RSCODE_DETACH_BLOCK="$RSCODE_DETACH_BLOCK" awk -v line="$RSCODE_LAUNCH_LINE" \
+        '$0 == line { print ENVIRON["RSCODE_DETACH_BLOCK"] } { print }' "$cli" > "$cli.new"
+    chmod +x "$cli.new"
+    mv "$cli.new" "$cli"
+}
+
 # --- Uninstall ---
 if [ "$UNINSTALL" = 1 ]; then
     if [ "$UNINSTALL_ALL" = 1 ]; then
@@ -511,6 +566,10 @@ elif [ -n "$LATEST_VERSION" ] && [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSIO
     echo -e "${GREEN}Already up to date (version $CURRENT_VERSION). Nothing to do.${RESET}"
     # Installs made before this script wrote the menu entry don't have one.
     install_menu_entry
+    # Nor do they detach RSCode from the terminal; patching needs no download.
+    if [ "$EDITOR_CHOICE" = "rscode" ]; then
+        patch_rscode_detach "$EDITOR_BIN_PATH/$BIN_NAME"
+    fi
     exit 0
 fi
 
@@ -627,6 +686,7 @@ EOF
     { head -n1 "$RSCODE_CLI"; printf '%s\n' "$RSCODE_SETUP"; tail -n +2 "$RSCODE_CLI"; } > "$RSCODE_CLI.new"
     chmod +x "$RSCODE_CLI.new"
     mv "$RSCODE_CLI.new" "$RSCODE_CLI"
+    patch_rscode_detach "$RSCODE_CLI"
 else
     mkdir -p "$TARGET_DIR"
     tar -xzf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
