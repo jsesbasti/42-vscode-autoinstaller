@@ -30,6 +30,8 @@ find_rscode_release() {
 # RSCode installs made by older versions of this script use a launcher/
 # wrapper and leave bin/rscode without the WebKit setup: those have to be
 # reinstalled even when the version matches, so they move to bin/rscode.
+# The marks this script leaves in bin/rscode keep its old name, update-vscode:
+# changing them would reinstall and patch again the installs that have them.
 rscode_lacks_setup() {
     ! grep -q "Added by update-vscode" "$TARGET_DIR/bin/$BIN_NAME" 2>/dev/null
 }

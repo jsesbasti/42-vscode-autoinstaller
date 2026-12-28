@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds update-vscode, the single file people download, from
-# src/update-vscode.sh and the editors/<id>.sh of each editor in EDITOR_IDS.
-#   ./build.sh          writes update-vscode
-#   ./build.sh --check  only checks that update-vscode is up to date
+# Builds update-ide, the single file people download, from
+# src/update-ide.sh and the editors/<id>.sh of each editor in EDITOR_IDS.
+#   ./build.sh          writes update-ide
+#   ./build.sh --check  only checks that update-ide is up to date
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
-SRC="src/update-vscode.sh"
-OUT="update-vscode"
+SRC="src/update-ide.sh"
+OUT="update-ide"
 
 fail() {
     echo "build.sh: $1" >&2

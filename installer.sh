@@ -14,15 +14,15 @@ RESET="\033[0m"
 # Header
 echo -e "${CYAN}"
 echo "╔═══════════════════════════════════════════════╗"
-echo -e "║${BOLD}     Visual Studio Code Installer Script       ${RESET}${CYAN}║"
+echo -e "║${BOLD}          42 Code Editor Installer             ${RESET}${CYAN}║"
 echo -e "║${BOLD}        Created by tomaquet18 (alefern2)       ${RESET}${CYAN}║"
 echo -e "║${BOLD}          Edited by jsebasti (jsebasti)        ${RESET}${CYAN}║"
 echo -e "╚═══════════════════════════════════════════════╝"
 echo -e "${RESET}"
 
-UPDATE_SCRIPT_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-vscode"
+UPDATE_SCRIPT_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-ide"
 BIN_DIR="$HOME/bin"
-UPDATE_SCRIPT_PATH="$BIN_DIR/update-vscode"
+UPDATE_SCRIPT_PATH="$BIN_DIR/update-ide"
 
 # Make sure $HOME/bin exists
 if [ ! -d "$BIN_DIR" ]; then
@@ -32,15 +32,15 @@ else
     echo -e "${YELLOW}$BIN_DIR already exists, skipping creation.${RESET}"
 fi
 
-# Fetch update-vscode only if it isn't already there
+# Fetch update-ide only if it isn't already there
 if [ ! -f "$UPDATE_SCRIPT_PATH" ]; then
-    echo -e "${MAGENTA}Downloading update-vscode to $UPDATE_SCRIPT_PATH ...${RESET}"
-    curl -sSL "$UPDATE_SCRIPT_URL" -o "$UPDATE_SCRIPT_PATH"
+    echo -e "${MAGENTA}Downloading update-ide to $UPDATE_SCRIPT_PATH ...${RESET}"
+    curl -fsSL "$UPDATE_SCRIPT_URL" -o "$UPDATE_SCRIPT_PATH"
 else
-    echo -e "${YELLOW}update-vscode already present in $BIN_DIR, skipping download.${RESET}"
+    echo -e "${YELLOW}update-ide already present in $BIN_DIR, skipping download.${RESET}"
 fi
 
-echo -e "${BLUE}Making update-vscode executable...${RESET}"
+echo -e "${BLUE}Making update-ide executable...${RESET}"
 chmod +x "$UPDATE_SCRIPT_PATH"
 
 # Detect shell and choose rc file
@@ -70,7 +70,7 @@ else
     } >> "$RC_FILE"
 fi
 
-echo -e "${GREEN}\n✔ update-vscode installed in $BIN_DIR${RESET}"
+echo -e "${GREEN}\n✔ update-ide installed in $BIN_DIR${RESET}"
 echo -e "\nReload your shell to apply PATH changes:"
 echo -e "    ${BOLD}source $RC_FILE${RESET}\n"
 exec "$SHELL" -l

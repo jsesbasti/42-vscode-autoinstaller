@@ -14,28 +14,30 @@ RESET="\033[0m"
 # --- Self-update: replace this script with the latest one from GitHub ---
 # Runs before the header so a re-exec doesn't print it twice. Any failure
 # (no network, timeout, GitHub error, broken download, read-only install)
-# just keeps the current version. Set UPDATE_VSCODE_SKIP_SELF_UPDATE=1 to
+# just keeps the current version. Set UPDATE_IDE_SKIP_SELF_UPDATE=1 to
 # turn it off; the re-exec sets it too, so it can't loop.
-SELF_UPDATE_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-vscode"
+SELF_UPDATE_URL="https://raw.githubusercontent.com/jsesbasti/42-vscode-autoinstaller/master/update-ide"
 SELF_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)"
 
-if [ -z "${UPDATE_VSCODE_SKIP_SELF_UPDATE:-}" ] && [ -n "$SELF_PATH" ] \
+if [ -z "${UPDATE_IDE_SKIP_SELF_UPDATE:-}" ] && [ -n "$SELF_PATH" ] \
     && [ -f "$SELF_PATH" ] && [ -w "$SELF_PATH" ] && [ -w "$(dirname "$SELF_PATH")" ]; then
     # Temp file in the same folder, so the mv below is an atomic rename.
-    NEW_SCRIPT="$(mktemp "$(dirname "$SELF_PATH")/.update-vscode.XXXXXX" 2>/dev/null || true)"
+    NEW_SCRIPT="$(mktemp "$(dirname "$SELF_PATH")/.update-ide.XXXXXX" 2>/dev/null || true)"
     if [ -n "$NEW_SCRIPT" ]; then
         if curl -fsSL --max-time 5 "$SELF_UPDATE_URL" -o "$NEW_SCRIPT" 2>/dev/null \
             && head -n1 "$NEW_SCRIPT" | grep -q '^#!' \
             && bash -n "$NEW_SCRIPT" 2>/dev/null \
             && ! cmp -s "$NEW_SCRIPT" "$SELF_PATH"; then
-            echo -e "${MAGENTA}New version of update-vscode found, updating itself...${RESET}"
+            echo -e "${MAGENTA}New version of update-ide found, updating itself...${RESET}"
             chmod +x "$NEW_SCRIPT"
             mv "$NEW_SCRIPT" "$SELF_PATH"
-            UPDATE_VSCODE_SKIP_SELF_UPDATE=1 exec "$SELF_PATH" "$@"
+            UPDATE_IDE_SKIP_SELF_UPDATE=1 exec "$SELF_PATH" "$@"
         fi
         rm -f "$NEW_SCRIPT"
     fi
 fi
+# Not for the shell this script leaves open, or it wouldn't update from there.
+unset UPDATE_IDE_SKIP_SELF_UPDATE
 
 # Header
 echo -e "${CYAN}"
@@ -59,7 +61,7 @@ echo -e "${RESET}"
 #   4. Add it to the README.
 # The menus show the editors in this order, and the first one is the default
 # when there's no terminal to ask in.
-EDITOR_IDS=(vscode vscodium rscode zed)
+EDITOR_IDS=(vscode vscodium rscode zed sublime)
 
 # Sets every variable below for the editor with id $1.
 load_editor() {
@@ -131,7 +133,7 @@ github_release() {
 # --- Editors: unpacking the download ---
 unpack_tarball() {
     mkdir -p "$TARGET_DIR"
-    tar -xzf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
+    tar -xf "$TMPFILE" -C "$TARGET_DIR" --strip-components=1
 }
 
 # Extracts the AppImage instead of running it, so FUSE isn't needed.
@@ -155,7 +157,7 @@ unpack_appimage() {
 # --- Options ---
 #   Editor:    --<id> or -e|--editor <id>, with an id from EDITOR_IDS
 #   Uninstall: -u|--uninstall [editor] removes one editor;
-#              -u -a|--all removes every editor and update-vscode itself.
+#              -u -a|--all removes every editor and update-ide itself.
 #              It deletes everything the editor left in $HOME: settings,
 #              extensions, caches, its keyring entry and its dock icon.
 #              -k|--keep-data keeps settings, extensions and logins.
@@ -214,11 +216,11 @@ if [ "$CLEAN" = 1 ] && [ "$UNINSTALL" = 1 ]; then
     exit 1
 fi
 if [ "$KEEP_DATA" = 1 ] && [ "$UNINSTALL" = 0 ]; then
-    echo -e "${RED}--keep-data only works with --uninstall (use: update-vscode -u -k)${RESET}"
+    echo -e "${RED}--keep-data only works with --uninstall (use: update-ide -u -k)${RESET}"
     exit 1
 fi
 if [ "$UNINSTALL_ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then
-    echo -e "${RED}--all only works with --uninstall (use: update-vscode -u -a)${RESET}"
+    echo -e "${RED}--all only works with --uninstall (use: update-ide -u -a)${RESET}"
     exit 1
 fi
 if [ "$UNINSTALL_ALL" = 1 ] && [ -n "$EDITOR_CHOICE" ]; then
@@ -295,7 +297,7 @@ if [ -z "$EDITOR_CHOICE" ] && [ "$UNINSTALL_ALL" = 0 ] && [ "$CLEAN" = 0 ]; then
 
             if [ "$UNINSTALL" = 1 ]; then
                 ask_menu "Which editor do you want to uninstall?" "$ZERO_LABEL" \
-                    "${EDITOR_NAMES[@]}" "All of them, and update-vscode itself"
+                    "${EDITOR_NAMES[@]}" "All of them, and update-ide itself"
             else
                 ask_menu "Which editor do you want to install or update?" "$ZERO_LABEL" \
                     "${EDITOR_NAMES[@]}"
@@ -366,9 +368,9 @@ remove_rc_lines() {
             for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
         }' "$rc")
     if [ "$cleaned" != "$(cat "$rc")" ]; then
-        cp "$rc" "$rc.update-vscode.bak"
+        cp "$rc" "$rc.update-ide.bak"
         printf '%s\n' "$cleaned" > "$rc"
-        echo -e "${GREEN}Cleaned PATH lines from $rc (backup: $rc.update-vscode.bak)${RESET}"
+        echo -e "${GREEN}Cleaned PATH lines from $rc (backup: $rc.update-ide.bak)${RESET}"
     fi
 }
 
@@ -599,19 +601,21 @@ if [ "$UNINSTALL" = 1 ]; then
         fi
     done
 
-    # With --all, update-vscode removes itself too. ~/bin leaves PATH only if
-    # update-vscode was the only thing in it, since other tools may live there.
+    # With --all, update-ide removes itself too, and update-vscode, its old
+    # name. ~/bin leaves PATH only if there was nothing else in it, since other
+    # tools may live there.
     BIN_DIR="$HOME/bin"
     REMOVE_BIN_DIR=0
     if [ "$UNINSTALL_ALL" = 1 ]; then
-        for p in "$BIN_DIR/update-vscode" "$BIN_DIR"/.update-vscode.*; do
+        for p in "$BIN_DIR/update-ide" "$BIN_DIR"/.update-ide.* \
+            "$BIN_DIR/update-vscode" "$BIN_DIR"/.update-vscode.*; do
             [ -e "$p" ] && REMOVE_PATHS+=("$p")
         done
         OTHER_BIN_FILES=()
         if [ -d "$BIN_DIR" ]; then
             for p in "$BIN_DIR"/* "$BIN_DIR"/.*; do
                 case "$(basename "$p")" in
-                    .|..|update-vscode|.update-vscode.*) ;;
+                    .|..|update-ide|.update-ide.*|update-vscode|.update-vscode.*) ;;
                     *) OTHER_BIN_FILES+=("$p") ;;
                 esac
             done
@@ -721,7 +725,7 @@ if [ "$CLEAN" = 1 ]; then
     done
     # Temp files of an interrupted self-update belong to no editor.
     if [ -z "$EDITOR_CHOICE" ] && [ -n "$SELF_PATH" ]; then
-        for p in "$(dirname "$SELF_PATH")"/.update-vscode.*; do
+        for p in "$(dirname "$SELF_PATH")"/.update-ide.* "$(dirname "$SELF_PATH")"/.update-vscode.*; do
             if [ -e "$p" ]; then REMOVE_PATHS+=("$p"); fi
         done
     fi
@@ -794,7 +798,7 @@ CURRENT_VERSION=""
 if [ -x "$EDITOR_BIN_PATH/$BIN_NAME" ]; then
     # Only the number: some print more, like "Zed 1.2.3 <commit> - <path>".
     CURRENT_VERSION=$("$EDITOR_BIN_PATH/$BIN_NAME" --version 2>/dev/null \
-        | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
+        | head -n1 | grep -oE '[0-9]+(\.[0-9]+)*' | head -n1 || true)
 fi
 
 if [ -n "$NEEDS_REINSTALL" ] && [ -d "$TARGET_DIR" ] && "$NEEDS_REINSTALL"; then
@@ -819,8 +823,8 @@ else
 fi
 
 if [ -z "$DOWNLOAD_URL" ]; then
-    echo -e "${RED}Could not determine a $EDITOR_LABEL download URL from the GitHub API.${RESET}"
-    echo -e "${YELLOW}This can happen if GitHub's API rate-limits unauthenticated requests. Try again later.${RESET}"
+    echo -e "${RED}Could not determine the $EDITOR_LABEL download URL.${RESET}"
+    echo -e "${YELLOW}Check your connection. It can also happen if GitHub limits your requests: try again later.${RESET}"
     exit 1
 fi
 
