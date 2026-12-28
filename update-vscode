@@ -50,8 +50,10 @@ echo -e "${RESET}"
 #   Editor:    --vscode / --vscodium / --rscode / -e|--editor <name>
 #   Uninstall: -u|--uninstall [editor] removes one editor;
 #              -u -a|--all removes every editor and update-vscode itself.
-#              -y|--yes skips the confirmation, --purge also deletes the
-#              editor's settings and extensions.
+#              It deletes everything the editor left in $HOME: settings,
+#              extensions, caches, its keyring entry and its dock icon.
+#              -k|--keep-data keeps settings, extensions and logins.
+#              -y|--yes skips the confirmation.
 #   Clean:     -c|--clean [editor] deletes what interrupted installs and
 #              updates left behind, for every editor or just the one given.
 EDITOR_CHOICE=""
@@ -59,7 +61,7 @@ CLEAN=0
 UNINSTALL=0
 UNINSTALL_ALL=0
 ASSUME_YES=0
-PURGE=0
+KEEP_DATA=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -u|--uninstall)
@@ -74,8 +76,12 @@ while [[ $# -gt 0 ]]; do
             ASSUME_YES=1
             shift
             ;;
+        -k|--keep-data)
+            KEEP_DATA=1
+            shift
+            ;;
         --purge)
-            PURGE=1
+            # Deleting everything is the default now; kept so old commands work.
             shift
             ;;
         -c|--clean)
@@ -107,6 +113,10 @@ done
 
 if [ "$CLEAN" = 1 ] && [ "$UNINSTALL" = 1 ]; then
     echo -e "${RED}--clean and --uninstall can't go together (--uninstall already removes the leftovers).${RESET}"
+    exit 1
+fi
+if [ "$KEEP_DATA" = 1 ] && [ "$UNINSTALL" = 0 ]; then
+    echo -e "${RED}--keep-data only works with --uninstall (use: update-vscode -u -k)${RESET}"
     exit 1
 fi
 if [ "$UNINSTALL_ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then
@@ -222,7 +232,11 @@ case "$1" in
         STARTUP_WM_CLASS="Code"
         DESKTOP_ID="code"
         EXEC_FLAGS="--no-sandbox"
-        DATA_DIRS=("$HOME/.config/Code" "$HOME/.vscode")
+        # Settings and logins, extensions, storage shared between windows.
+        DATA_DIRS=("$HOME/.config/Code" "$HOME/.vscode" "$HOME/.vscode-shared")
+        # Electron keeps the key that encrypts logins in the keyring, under
+        # the app's name.
+        KEYRING_APP="Code"
         DOWNLOAD_URL="https://code.visualstudio.com/sha/download?build=stable&os=linux-x64"
         VERSION_API="https://update.code.visualstudio.com/api/latest/linux-x64/stable"
         ;;
@@ -233,7 +247,10 @@ case "$1" in
         STARTUP_WM_CLASS="VSCodium"
         DESKTOP_ID="codium"
         EXEC_FLAGS="--no-sandbox"
-        DATA_DIRS=("$HOME/.config/VSCodium" "$HOME/.vscode-oss")
+        # Unlike VS Code, it writes its logs outside ~/.config.
+        DATA_DIRS=("$HOME/.config/VSCodium" "$HOME/.vscode-oss" "$HOME/.vscode-oss-shared"
+            "${XDG_STATE_HOME:-$HOME/.local/state}/VSCodium")
+        KEYRING_APP="VSCodium"
         VERSION_API="https://api.github.com/repos/VSCodium/vscodium/releases/latest"
         ;;
     rscode)
@@ -249,7 +266,11 @@ case "$1" in
         STARTUP_WM_CLASS="com.rokartur.rscode"
         DESKTOP_ID="com.rokartur.rscode"
         EXEC_FLAGS=""
-        DATA_DIRS=("$HOME/.config/RSCode" "$HOME/.rscode")
+        # ~/.rscode holds settings and extensions too. RSCode isn't Electron
+        # and keeps no key in the keyring. ~/.config/RSCode is for installs
+        # from older versions of RSCode.
+        DATA_DIRS=("$HOME/.rscode" "$HOME/.vscode-gpui-shared" "$HOME/.cache/rscode" "$HOME/.config/RSCode")
+        KEYRING_APP=""
         VERSION_API="https://api.github.com/repos/rokartur/rscode/releases/latest"
         ;;
     *)
@@ -484,6 +505,42 @@ remove_paths() {
     done
 }
 
+# Prints the keyring entries of the loaded editor, one object path per line:
+# Electron apps keep there the key that encrypts their logins, with the app's
+# name in "application". busctl talks to the keyring without secret-tool,
+# which 42 machines don't have.
+keyring_items() {
+    if [ -z "$KEYRING_APP" ] || ! command -v busctl >/dev/null 2>&1; then
+        return 0
+    fi
+    busctl --user call org.freedesktop.secrets /org/freedesktop/secrets \
+        org.freedesktop.Secret.Service SearchItems "a{ss}" 2 \
+        application "$KEYRING_APP" xdg:schema chrome_libsecret_os_crypt_password_v2 2>/dev/null \
+        | grep -oE '"/[^"]+"' | tr -d '"' || true
+}
+
+# Deletes the keyring entry at object path $1. A locked keyring would ask for
+# the password instead, so that one stays; the caller checks afterwards.
+delete_keyring_item() {
+    busctl --user call org.freedesktop.secrets "$1" \
+        org.freedesktop.Secret.Item Delete >/dev/null 2>&1 || true
+}
+
+# True if the GNOME dock has the menu entry $1 (e.g. code.desktop) pinned.
+is_dock_favorite() {
+    command -v gsettings >/dev/null 2>&1 \
+        && gsettings get org.gnome.shell favorite-apps 2>/dev/null | grep -Fq "'$1'"
+}
+
+# Unpins the menu entry $1 from the GNOME dock, keeping the other icons.
+remove_dock_favorite() {
+    local favs id_re
+    favs="$(gsettings get org.gnome.shell favorite-apps 2>/dev/null)" || return 0
+    id_re="$(printf '%s' "$1" | sed 's/[.]/\\./g')"
+    favs="$(printf '%s' "$favs" | sed -e "s/'$id_re', //" -e "s/, '$id_re'//" -e "s/'$id_re'//")"
+    gsettings set org.gnome.shell favorite-apps "$favs" 2>/dev/null || true
+}
+
 # Lists what remove_paths couldn't delete, if anything, and exits with 1.
 exit_if_failed() {
     local p
@@ -507,6 +564,8 @@ if [ "$UNINSTALL" = 1 ]; then
 
     REMOVE_PATHS=()   # files and folders to delete
     RC_EXPORTS=""     # exact export lines to drop from .bashrc / .zshrc
+    KEYRING_ITEMS=()  # "<app>|<object path>" of keyring entries to delete
+    DOCK_IDS=()       # menu entries to unpin from the dock
     LABELS=()
     shopt -s nullglob
     for ed in "${EDITORS[@]}"; do
@@ -526,10 +585,15 @@ if [ "$UNINSTALL" = 1 ]; then
         done < <(editor_leftovers)
         [ -e "$HOME/Desktop/${EDITOR_SUBDIR}.desktop" ] && REMOVE_PATHS+=("$HOME/Desktop/${EDITOR_SUBDIR}.desktop")
         is_our_entry "$APPS_DIR/$DESKTOP_ID.desktop" && REMOVE_PATHS+=("$APPS_DIR/$DESKTOP_ID.desktop")
-        if [ "$PURGE" = 1 ]; then
+        # The dock icon goes even with --keep-data: it would point at nothing.
+        is_dock_favorite "$DESKTOP_ID.desktop" && DOCK_IDS+=("$DESKTOP_ID.desktop")
+        if [ "$KEEP_DATA" = 0 ]; then
             for p in "${DATA_DIRS[@]}"; do
                 [ -e "$p" ] && REMOVE_PATHS+=("$p")
             done
+            while IFS= read -r item; do
+                [ -n "$item" ] && KEYRING_ITEMS+=("$KEYRING_APP|$item")
+            done < <(keyring_items)
         fi
     done
 
@@ -569,7 +633,8 @@ if [ "$UNINSTALL" = 1 ]; then
     done
 
     echo -e "${BOLD}Uninstalling: $(IFS=,; echo "${LABELS[*]}" | sed 's/,/, /g')${RESET}"
-    if [ ${#REMOVE_PATHS[@]} -eq 0 ] && [ ${#RC_FILES[@]} -eq 0 ] && [ "$REMOVE_BIN_DIR" = 0 ]; then
+    if [ ${#REMOVE_PATHS[@]} -eq 0 ] && [ ${#RC_FILES[@]} -eq 0 ] && [ "$REMOVE_BIN_DIR" = 0 ] \
+        && [ ${#KEYRING_ITEMS[@]} -eq 0 ] && [ ${#DOCK_IDS[@]} -eq 0 ]; then
         echo -e "${YELLOW}Nothing to remove: no installation found.${RESET}"
         exit 0
     fi
@@ -582,8 +647,16 @@ if [ "$UNINSTALL" = 1 ]; then
     for rc in "${RC_FILES[@]}"; do
         echo "    PATH lines added by this script in $rc (a .bak copy is kept)"
     done
-    if [ "$PURGE" = 0 ]; then
-        echo -e "${YELLOW}Settings and extensions are kept (add --purge to delete them too).${RESET}"
+    for entry in "${KEYRING_ITEMS[@]}"; do
+        echo "    ${entry%%|*}'s entry in the keyring (the key that encrypts its logins)"
+    done
+    for id in "${DOCK_IDS[@]}"; do
+        echo "    $id from the dock's favorites"
+    done
+    if [ "$KEEP_DATA" = 1 ]; then
+        echo -e "${YELLOW}Settings, extensions and logins are kept (--keep-data).${RESET}"
+    else
+        echo -e "${YELLOW}This includes settings, extensions and logins (add -k to keep them).${RESET}"
     fi
     if [ "$UNINSTALL_ALL" = 1 ] && [ "$REMOVE_BIN_DIR" = 0 ] && [ -d "$BIN_DIR" ]; then
         echo -e "${YELLOW}$BIN_DIR has other files, so it stays on your PATH.${RESET}"
@@ -596,6 +669,25 @@ if [ "$UNINSTALL" = 1 ]; then
     for rc in "${RC_FILES[@]}"; do
         remove_rc_lines "$rc" "$RC_EXPORTS"
     done
+    for entry in "${KEYRING_ITEMS[@]}"; do
+        delete_keyring_item "${entry#*|}"
+    done
+    for id in "${DOCK_IDS[@]}"; do
+        remove_dock_favorite "$id"
+    done
+
+    # Entries in a locked keyring couldn't be deleted without its password.
+    KEYRING_LEFT=()
+    for ed in "${EDITORS[@]}"; do
+        load_editor "$ed"
+        if [ "$KEEP_DATA" = 0 ] && [ -n "$(keyring_items)" ]; then
+            KEYRING_LEFT+=("$KEYRING_APP")
+        fi
+    done
+    if [ ${#KEYRING_LEFT[@]} -gt 0 ]; then
+        echo -e "${YELLOW}Couldn't delete the keyring entry of: ${KEYRING_LEFT[*]} (is the keyring locked?)."
+        echo -e "You can delete it in the Passwords and Keys app, under \"Login\".${RESET}"
+    fi
 
     exit_if_failed
     echo -e "${GREEN}\n✔ Uninstalled: $(IFS=,; echo "${LABELS[*]}" | sed 's/,/, /g')${RESET}"
