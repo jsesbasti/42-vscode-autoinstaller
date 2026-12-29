@@ -286,8 +286,10 @@ if [ -z "$EDITOR_CHOICE" ] && [ "$UNINSTALL_ALL" = 0 ] && [ "$CLEAN" = 0 ]; then
                     "Install or update an editor" \
                     "Uninstall an editor" \
                     "Clean leftover files"
+                # Forget what was chosen before coming back to this menu.
+                UNINSTALL=0
                 case "$MENU_CHOICE" in
-                    1) UNINSTALL=0 ;;
+                    1) ;;
                     2) UNINSTALL=1 ;;
                     3) CLEAN=1; break ;;
                     *) quit_menu ;;
